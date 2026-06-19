@@ -1,7 +1,7 @@
 import { HttpService } from '@nestjs/axios';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import FormData from 'form-data';
+import { extname } from 'node:path';
 import { firstValueFrom } from 'rxjs';
 
 @Injectable()
@@ -26,21 +26,17 @@ export class AiService {
   async transcribe(file: Express.Multer.File): Promise<string> {
     if (!file) throw new BadRequestException('No audio file provided');
 
-    const contentType =
-      file.mimetype === 'audio/x-m4a' ? 'audio/mp4' : file.mimetype;
-    const form = new FormData();
-    form.append('file', file.buffer, {
-      filename: file.originalname,
-      contentType,
-    });
-    form.append('model', this.transcriptionModel);
+    const format = this.resolveAudioFormat(file);
 
     const response = await firstValueFrom(
-      this.http.post<{ text: string }>('/audio/transcriptions', form, {
-        headers: form.getHeaders(),
+      this.http.post<{ text: string }>('/audio/transcriptions', {
+        model: this.transcriptionModel,
+        input_audio: {
+          data: file.buffer.toString('base64'),
+          format,
+        },
       }),
     );
-
     return response.data.text;
   }
 
@@ -72,5 +68,15 @@ export class AiService {
     if (!edited) throw new Error('Empty response from edit model');
 
     return edited;
+  }
+
+  private resolveAudioFormat(file: Express.Multer.File): string {
+    const ext = extname(file.originalname).replace('.', '').toLowerCase();
+    if (ext) return ext === 'm4a' ? 'mp4' : ext;
+
+    const subtype = file.mimetype?.split('/')[1]?.toLowerCase();
+    if (subtype === 'x-m4a' || subtype === 'mp4') return 'mp4';
+    if (subtype === 'mpeg') return 'mp3';
+    return subtype ?? 'wav';
   }
 }
