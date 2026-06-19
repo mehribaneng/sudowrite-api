@@ -1,98 +1,160 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# Scribe API
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+Backend for **Scribe**, a speech-to-edit prose editor for iOS. This repository is
+the server half of the project: a NestJS HTTP API plus a Hocuspocus/Yjs
+collaboration server. It owns all OpenRouter access (transcription + AI editing)
+and persists documents as conflict-free Yjs state in PostgreSQL.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+The companion React Native (Expo) app lives in a separate repository,
+[`sudowrite`](https://github.com/mehribaneng/sudowrite), and contains the editor,
+recording UI, and diff-review flow. **To build and run the app on an iPhone, see
+that repo's README** — it points back to this server for the API and WebSocket
+URLs.
 
-## Description
+> Why two repos: the mobile client and the backend have independent toolchains
+> (Expo/Metro vs. Nest/Node), deploy targets, and lifecycles. Keeping them apart
+> avoids a bloated monorepo for a 2-hour prototype and makes the trust boundary
+> obvious — the OpenRouter key never leaves the server.
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+---
 
-## Project setup
+## What this service does
 
-```bash
-$ npm install
-```
+- **`/ai/transcribe`** — turns a recorded clip into an instruction string ("replace
+  Susan with Janet"). It does _not_ return dictation to paste into the document.
+- **`/ai/edit`** — takes the current document text + the instruction and returns the
+  full proposed document. The client diffs it locally and shows it for review
+  before anything is committed.
+- **Collaboration server** — a Hocuspocus WebSocket endpoint that syncs the
+  document's `Y.Doc` and persists it. This is the conflict-free sync layer.
 
-## Compile and run the project
+---
 
-```bash
-# development
-$ npm run start
+## Tech stack
 
-# watch mode
-$ npm run start:dev
+- **NestJS 11** (HTTP API, DI, validation, lifecycle hooks)
+- **Hocuspocus 4** + **Yjs 13** (conflict-free document sync)
+- **Drizzle ORM** + **PostgreSQL 17** (Yjs state persistence)
+- **OpenRouter** for both speech-to-text and the editing model
+- **pino** structured logging
 
-# production mode
-$ npm run start:prod
-```
+---
 
-## Run tests
+## Build and run (backend)
 
-```bash
-# unit tests
-$ npm run test
+### Prerequisites
 
-# e2e tests
-$ npm run test:e2e
+- Node.js 20+ and npm
+- Docker (for PostgreSQL) — or your own Postgres instance
+- An OpenRouter API key (the assessment brief provides one)
 
-# test coverage
-$ npm run test:cov
-```
-
-## Deployment
-
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
-
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+### 1. Install and configure
 
 ```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
+npm install
+cp .env.example .env
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+Edit `.env` and set `OPENROUTER_API_KEY` to the key from the assessment brief.
+The defaults work as-is for local development:
 
-## Resources
+```dotenv
+NODE_ENV=development
+PORT=3000                  # HTTP API
+COLLABORATION_PORT=1234    # Hocuspocus WebSocket
+DATABASE_URL=postgresql://postgres:postgres@localhost:5432/scribe
+OPENROUTER_API_KEY=your_key_here
+OPENROUTER_TRANSCRIPTION_MODEL=openai/whisper-large-v3
+OPENROUTER_EDIT_MODEL=anthropic/claude-sonnet-4-6
+DEFAULT_DOCUMENT_ID=default-document
+```
 
-Check out a few resources that may come in handy when working with NestJS:
+### 2. Start the database and run migrations
 
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
+```bash
+docker compose up -d        # starts Postgres 17 with a healthcheck
+npm run db:generate
+npm run db:migrate
+```
 
-## Support
+### 3. Run the server
 
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
+```bash
+npm run start:dev           # watch mode
+# or
+npm run start               # one-off
+```
 
-## Stay in touch
+On boot you should see:
 
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
+```
+HTTP server running on port 3000
+Collaboration server running on port 1234
+```
 
-## License
+### 4. Point the app at it
 
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+In the [`sudowrite`](https://github.com/mehribaneng/sudowrite) app's `.env`:
+
+- iOS simulator → `http://localhost:3000/api/v1` and `ws://localhost:1234`
+- **Physical iPhone** → replace `localhost` with your Mac's **LAN IP** (both
+  devices on the same Wi-Fi), or use `npx expo start --tunnel`.
+
+---
+
+## API surface
+
+All HTTP routes are prefixed with `/api/v1`. CORS is open (single-user prototype).
+
+| Method | Path                     | Body                                   | Returns            |
+| ------ | ------------------------ | -------------------------------------- | ------------------ |
+| `GET`  | `/health`                | —                                      | `{ status: "ok" }` |
+| `PUT`  | `/documents/:documentId` | `{ initialText?: string }`             | `{ id, created }`  |
+| `POST` | `/ai/transcribe`         | multipart `audio` (≤25 MB)             | `{ text }`         |
+| `POST` | `/ai/edit`               | `{ content, instruction, documentId }` | `{ edited }`       |
+
+Plus the **Hocuspocus WebSocket** on `COLLABORATION_PORT` (default `1234`) for
+Yjs document sync.
+
+`PUT /documents/:id` is idempotent: it seeds a new document with `initialText`
+(or a built-in sample passage) and returns `created: false` if it already exists,
+so the client can bootstrap on first launch without race conditions.
+
+---
+
+## How AI tools were used
+
+This service was built AI-assisted (Codex), and every file was reviewed
+by hand. AI was good leverage for the mechanical 80%; the architecture and the
+trust/correctness decisions were owned manually.
+
+**What AI helped with:** scaffolding the Nest modules/controllers/DTOs, wiring the
+Hocuspocus `Database` extension to Drizzle, Drizzle schema + migration setup,
+Docker Compose, and the OpenRouter request shapes.
+
+**What it got wrong / what I corrected manually:**
+
+- **OpenRouter audio contract.** Initial generations assumed an OpenAI-style
+  multipart file upload. OpenRouter's chat-style audio endpoint actually wants
+  **base64 audio + an explicit `format`**, and iOS `m4a` must be sent as `mp4`.
+  `resolveAudioFormat` was written by hand to handle this.
+- **Validation/limits.** AI didn't add upload size limits, MIME filtering, or DTO
+  length caps by default — added manually.
+
+---
+
+## Scripts
+
+| Command               | Purpose                                  |
+| --------------------- | ---------------------------------------- |
+| `npm run start:dev`   | Run in watch mode                        |
+| `npm run start`       | Run once                                 |
+| `npm run start:prod`  | Run compiled build (`dist/`)             |
+| `npm run build`       | Compile with the Nest CLI                |
+| `npm run db:generate` | Generate a Drizzle migration from schema |
+| `npm run db:migrate`  | Apply migrations                         |
+| `npm run db:studio`   | Open Drizzle Studio                      |
+| `npm run lint`        | ESLint (autofix)                         |
+| `npm test`            | Jest unit tests                          |
+
+</content>
